@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Robo - 3D Interactive Robot</title>
+<!-- تنسيق الصفحة والأزرار ولوحات التحكم والخلفية -->
+<style>
+body{margin:0;overflow:hidden;font-family:Arial,sans-serif;color:#fff;background:radial-gradient(circle at 50% 30%,#2b3b66,#0a0f1d 75%)}
+h2{margin:0 0 8px}
+#controls,#help{position:absolute;left:10px;z-index:2;background:rgba(10,16,32,.65);backdrop-filter:blur(8px);border:1px solid rgba(126,234,255,.25);border-radius:12px;padding:15px}
+#controls{top:10px;width:220px;max-height:50vh;overflow:auto}
+label{display:block;font-size:12px;margin-top:6px}
+input[type=range]{width:100%}
+button.on{background:linear-gradient(#f5b041,#d68910)}
+#help{bottom:10px;padding:10px;font-size:13px;line-height:1.5}
+button{padding:9px 12px;margin:4px 2px;border:0;border-radius:6px;cursor:pointer;color:#fff;background:linear-gradient(#3fa7e8,#2178b8);transition:.2s}
+button:hover{transform:translateY(-2px);filter:brightness(1.15)}
+</style>
+<!-- تحديد مسارات مكتبة Three.js وملحقاتها -->
+<script type="importmap">
+{"imports":{
+  "three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+}}
+</script>
+</head>
+<body>
+<!-- لوحة التحكم بالألوان والحركة وإعادة الضبط -->
+<div id="controls">
+    <h2>ROBO 🤖</h2>
+    <p>Change Robot Color</p>
+    <button onclick="changeColor('#3498db')">Blue</button>
+    <button onclick="changeColor('#e74c3c')">Red</button>
+    <button onclick="changeColor('#2ecc71')">Green</button>
+    <button onclick="changeColor('#f39c12')">Orange</button>
+    <hr>
+    <button onclick="toggleWave('r',this)">👋 Wave Right</button>
+    <button onclick="toggleWave('l',this)">👋 Wave Left</button>
+    <button onclick="resetRobot()">Reset Robot</button>
+    <label>Animation speed <span id="speedVal">1.00x</span>
+        <input id="speedSlider" type="range" min="0.2" max="2.5" step="0.05" value="1">
+    </label>
+    <div id="sliders"></div>
+</div>
+<!-- بطاقة توضيح اختصارات الكيبورد والماوس -->
+<div id="help">
+    Keyboard (hold to move):<br>
+    ↑ / ↓ : Right Arm<br>
+    ← / → : Left Arm<br>
+    Z / X : Right Elbow<br>
+    C / V : Left Elbow<br>
+    Q / E : Head Rotation<br>
+    Mouse : Rotate Camera
+</div>
+
+<script type="module">
+// استيراد المكتبة الأساسية وأدوات الكاميرا والمجسمات
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+
+// إنشاء المشهد والكاميرا والريندرر وإعدادات الظلال والتحكم بالماوس
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.1, 100);
+camera.position.set(5, 4, 8);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));//بتحافظ علي حده الصورة ف الشاشات عالية الدقه
+renderer.toneMapping = THREE.ACESFilmicToneMapping;//لون سنمائى
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);//بيضيف عنصر canvas الي بنرسم عليه المشهد
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.target.set(0, 1.8, 0);//بتحدد النقطة الي الكاميرا بتبص و تلف حواليها
+controls.maxPolarAngle = Math.PI / 2.05;
+
+// إضافة مصادر الإضاءة المختلفة للمشهد
+scene.add(new THREE.AmbientLight(0xffffff, 0.3));//اضاءة خفيفه عشان تمنع الظل يكون اسود
+const sun = new THREE.DirectionalLight(0xffffff, 2.5);
+sun.position.set(5, 8, 5);
+sun.castShadow = true;//تفعيل موقع الاضاءة
+sun.shadow.mapSize.set(2048, 2048);//شدة الاضاءة
+const rim = new THREE.PointLight(0x00e5ff, 30, 15);//اضاءة زرقه
+rim.position.set(-4, 3, -3);
+scene.add(sun, rim);
+
+// بناء أرضية المشهد
+const ground = new THREE.Mesh(new THREE.CircleGeometry(8, 64),
+    new THREE.MeshStandardMaterial({ color: 0x1a2640, roughness: 0.5, metalness: 0.5 }));
+ground.rotation.x = -Math.PI / 2;
+ground.receiveShadow = true;
+scene.add(ground);
+
+// تعريف خامات المجسمات ودوال إنشاء الأشكال وإضافة الأجزاء للمشهد
+const main = new THREE.MeshStandardMaterial({ color: 0x3498db, roughness: 0.3, metalness: 0.7 });
+const dark = new THREE.MeshStandardMaterial({ color: 0x151b28, roughness: 0.4, metalness: 0.8 });
+const glow = new THREE.MeshStandardMaterial({ color: 0x00ffff, emissive: 0x00ffff, emissiveIntensity: 1.5 });
+const box = (w, h, d) => new RoundedBoxGeometry(w, h, d, 4, 0.07);
+const ball = r => new THREE.SphereGeometry(r, 24, 24);
+
+function add(parent, geo, mat, x, y, z) {
+    const o = new THREE.Mesh(geo, mat);
+    o.position.set(x, y, z);
+    o.castShadow = o.receiveShadow = true;
+    parent.add(o);
+    return o;
+}
+
+// تركيب جسم الروبوت الرئيسي والأرجل والقدمين
+const robot = new THREE.Group();
+scene.add(robot);
+add(robot, box(1.2, 1.4, 0.65), main, 0, 1.8, 0);
+add(robot, box(0.6, 0.5, 0.06), dark, 0, 1.95, 0.33);
+add(robot, ball(0.12), glow, 0, 1.95, 0.37);
+add(robot, box(1, 0.25, 0.55), dark, 0, 1.0, 0);
+
+[-1, 1].forEach(s => {
+    add(robot, box(0.4, 0.7, 0.4), main, s * 0.35, 0.6, 0);
+    add(robot, box(0.5, 0.22, 0.7), dark, s * 0.35, 0.11, 0.1);
+});
+
+// تركيب رأس الروبوت وتفاصيل الوجه والأذنين والهوائي
+const head = new THREE.Group();
+head.position.set(0, 2.65, 0);
+robot.add(head);
+add(robot, new THREE.CylinderGeometry(0.12, 0.12, 0.2), dark, 0, 2.55, 0);
+add(head, box(0.95, 0.8, 0.75), main, 0, 0.45, 0);
+add(head, box(0.8, 0.4, 0.1), dark, 0, 0.5, 0.34);
+add(head, box(0.28, 0.04, 0.04), glow, 0, 0.2, 0.375);
+[-1, 1].forEach(s => {
+    add(head, ball(0.09), glow, s * 0.2, 0.5, 0.39).scale.z = 0.4;
+    add(head, new THREE.CylinderGeometry(0.12, 0.12, 0.12), dark, s * 0.52, 0.45, 0).rotation.z = Math.PI / 2;
+});
+add(head, new THREE.CylinderGeometry(0.025, 0.025, 0.3), dark, 0, 1.0, 0);
+add(head, ball(0.09), glow, 0, 1.2, 0);
+
+// تركيب الذراعين بمفاصل الكتف والكوع والساعد واليد
+const arms = [-1, 1].map(s => {
+    const shoulder = new THREE.Group(), elbow = new THREE.Group();
+    shoulder.position.set(s * 0.8, 2.3, 0);
+    elbow.position.set(0, -0.78, 0);
+    shoulder.add(elbow);
+    robot.add(shoulder);
+    add(shoulder, ball(0.2), dark, 0, 0, 0);
+    add(shoulder, box(0.32, 0.8, 0.32), main, 0, -0.38, 0);
+    add(elbow, ball(0.17), dark, 0, 0, 0);
+    add(elbow, box(0.28, 0.7, 0.28), main, 0, -0.35, 0);
+    add(elbow, box(0.34, 0.3, 0.3), dark, 0, -0.82, 0);
+    return { shoulder, elbow, s };
+});
+
+// إدارة حالة الزوايا والتلويح وسرعة الحركة وقراءة مفاتيح الكيبورد
+const p = { rs: 0, ls: 0, re: 0, le: 0, hd: 0 };
+const c = { ...p };
+const waving = { l: false, r: false }, wave = { l: 0, r: 0 };
+let animSpeed = 1, wavePhase = 0;
+const keys = new Set();
+addEventListener('keydown', e => { keys.add(e.code); if (e.code.startsWith('Arrow')) e.preventDefault(); });
+addEventListener('keyup', e => keys.delete(e.code));
+addEventListener('blur', () => keys.clear());
+const lim = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+// ربط أزرار الواجهة وسلايدر السرعة وإنشاء أشرطة التحكم المنزلقة (Sliders)
+window.changeColor = col => main.color.set(col);
+window.toggleWave = (k, b) => b.classList.toggle('on', waving[k] = !waving[k]);
+window.resetRobot = () => {
+    Object.keys(p).forEach(k => p[k] = 0);
+    waving.l = waving.r = false;
+    animSpeed = 1;
+    speedSlider.value = 1;
+    speedVal.textContent = '1.00x';
+    document.querySelectorAll('button.on').forEach(b => b.classList.remove('on'));
+};
+const speedSlider = document.getElementById('speedSlider');
+const speedVal = document.getElementById('speedVal');
+speedSlider.oninput = () => {
+    animSpeed = +speedSlider.value;
+    speedVal.textContent = `${animSpeed.toFixed(2)}x`;
+};
+const sliders = [['rs', 'Right arm', 0, 3], ['re', 'Right elbow', 0, 2.4], ['ls', 'Left arm', 0, 3],
+                 ['le', 'Left elbow', 0, 2.4], ['hd', 'Head turn', -1.2, 1.2]].map(([k, name, lo, hi]) => {
+    const l = document.createElement('label');
+    l.innerHTML = `${name}<input type="range" min="${lo}" max="${hi}" step="0.01" value="0">`;
+    const input = l.lastChild;
+    input.oninput = () => p[k] = +input.value;
+    document.getElementById('sliders').append(l);
+    return [k, input];
+});
+
+// تحديث حجم العرض عند تغيير حجم النافذة
+addEventListener('resize', () => {
+    camera.aspect = innerWidth / innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(innerWidth, innerHeight);
+});
+
+// حلقة التحريك المستمرة لتحديث الحركة والتلويح والإضاءة ورسم المشهد
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(() => {
+    const dt = clock.getDelta(), t = clock.elapsedTime;
+    wavePhase += dt * 9 * animSpeed;
+    const d = (a, b) => (keys.has(a) - keys.has(b)) * 2.5 * animSpeed * dt;
+
+    p.rs = lim(p.rs + d('ArrowUp', 'ArrowDown'), 0, 3);
+    p.ls = lim(p.ls + d('ArrowLeft', 'ArrowRight'), 0, 3);
+    p.re = lim(p.re + d('KeyZ', 'KeyX'), 0, 2.4);
+    p.le = lim(p.le + d('KeyC', 'KeyV'), 0, 2.4);
+    p.hd = lim(p.hd + d('KeyQ', 'KeyE'), -1.2, 1.2);
+    sliders.forEach(([k, input]) => input.value = p[k]);
+
+    const goal = { ...p };
+    if (waving.r) { goal.rs = 2.5; goal.re = 0.4; }
+    if (waving.l) { goal.ls = 2.5; goal.le = 0.4; }
+    const f = 1 - Math.exp(-8 * animSpeed * dt);
+    for (const k in c) c[k] += (goal[k] - c[k]) * f;
+    for (const k in wave) wave[k] += (waving[k] - wave[k]) * f;
+
+    arms.forEach(({ shoulder, elbow, s }) => {
+        const k = s < 0 ? 'l' : 'r';
+        shoulder.rotation.z = s * c[k + 's'];
+        elbow.rotation.x = -c[k + 'e'];
+        elbow.rotation.z = s * Math.sin(wavePhase) * 0.5 * wave[k];
+    });
+    head.rotation.y = c.hd;
+
+    glow.emissiveIntensity = 1.5 + Math.sin(t * 3) * 0.5;
+    controls.update();
+    renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>
